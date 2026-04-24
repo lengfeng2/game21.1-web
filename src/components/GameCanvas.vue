@@ -7,8 +7,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch } from 'vue'
 import * as PIXI from 'pixi.js'
-import { useGameStore } from '../stores/gameStore'
-import { BuildingType } from '../types'
+import { useGameStore, GRID_SIZE, CELL_SIZE } from '../stores/gameStore'
+import { BuildingType, Building } from '../types'
 
 const containerRef = ref<HTMLDivElement>()
 const canvasRef = ref<HTMLCanvasElement>()
@@ -20,9 +20,6 @@ let gridContainer: PIXI.Container | null = null
 let buildingsContainer: PIXI.Container | null = null
 let hoverSprite: PIXI.Graphics | null = null
 let cellSprites: PIXI.Graphics[][] = []
-
-const GRID_SIZE = gameStore.GRID_SIZE
-const CELL_SIZE = gameStore.CELL_SIZE
 
 function initPixi() {
   if (!canvasRef.value || !containerRef.value) return
@@ -66,7 +63,7 @@ function createGrid() {
       cell.drawRect(0, 0, CELL_SIZE, CELL_SIZE)
       cell.endFill()
       
-      cell.lineStyle(1, 0x7CCD7C, 0.5)
+      cell.lineStyle(1, 0x7CCD7C, 0.8)
       cell.drawRect(0, 0, CELL_SIZE, CELL_SIZE)
       
       cell.x = x * CELL_SIZE
@@ -79,7 +76,10 @@ function createGrid() {
       
       cell.on('pointerover', () => onCellHover(gridX, gridY))
       cell.on('pointerout', () => onCellOut())
-      cell.on('pointerdown', () => onCellClick(gridX, gridY))
+      cell.on('pointerdown', (event: PIXI.FederatedPointerEvent) => {
+        event.stopPropagation()
+        onCellClick(gridX, gridY)
+      })
       
       gridContainer.addChild(cell)
       cellSprites[y][x] = cell
@@ -91,12 +91,15 @@ function setupInteraction() {
   if (!app || !app.stage) return
   
   hoverSprite = new PIXI.Graphics()
-  hoverSprite.alpha = 0.6
+  hoverSprite.alpha = 0.5
   app.stage.addChild(hoverSprite)
+  
+  app.stage.interactive = true
+  app.stage.hitArea = app.screen
 }
 
 function onCellHover(x: number, y: number) {
-  if (!gameStore.currentBuildingType || !hoverSprite || !app) return
+  if (!gameStore.currentBuildingType || !hoverSprite) return
   
   const config = gameStore.buildingConfigs[gameStore.currentBuildingType]
   const isOccupied = gameStore.isCellOccupied(x, y)
@@ -149,7 +152,7 @@ function renderBuildings() {
   updateCellHighlights()
 }
 
-function createBuildingSprite(building: any) {
+function createBuildingSprite(building: Building) {
   const config = gameStore.buildingConfigs[building.type]
   const graphics = new PIXI.Graphics()
   
@@ -189,24 +192,17 @@ function createBuildingSprite(building: any) {
   
   graphics.x = building.position.x * CELL_SIZE
   graphics.y = building.position.y * CELL_SIZE
-  graphics.pivot.set(CELL_SIZE / 2, CELL_SIZE / 2)
-  graphics.position.set(
-    building.position.x * CELL_SIZE + CELL_SIZE / 2,
-    building.position.y * CELL_SIZE + CELL_SIZE / 2
-  )
-  graphics.rotation = (building.rotation * Math.PI) / 180
-  graphics.pivot.set(0, 0)
-  graphics.position.set(
-    building.position.x * CELL_SIZE,
-    building.position.y * CELL_SIZE
-  )
   
   graphics.interactive = true
   graphics.hitArea = new PIXI.Rectangle(0, 0, CELL_SIZE, CELL_SIZE)
   
-  graphics.on('pointerdown', (e: any) => {
-    e.stopPropagation()
-    gameStore.selectBuilding(building)
+  graphics.on('pointerdown', (event: PIXI.FederatedPointerEvent) => {
+    event.stopPropagation()
+    if (gameStore.currentBuildingType) {
+      onCellClick(building.position.x, building.position.y)
+    } else {
+      gameStore.selectBuilding(building)
+    }
   })
   
   return graphics
@@ -229,13 +225,14 @@ function getBuildingIcon(type: BuildingType): string {
 }
 
 function updateCellHighlights() {
-  if (!gameStore.selectedBuilding || !cellSprites.length) return
+  if (!cellSprites.length) return
   
   for (let y = 0; y < GRID_SIZE; y++) {
     for (let x = 0; x < GRID_SIZE; x++) {
       const cell = cellSprites[y][x]
-      if (x === gameStore.selectedBuilding!.position.x && 
-          y === gameStore.selectedBuilding!.position.y) {
+      if (gameStore.selectedBuilding && 
+          x === gameStore.selectedBuilding.position.x && 
+          y === gameStore.selectedBuilding.position.y) {
         cell.tint = 0xffff00
       } else {
         cell.tint = 0xffffff
@@ -268,8 +265,19 @@ watch(
   }
 )
 
+watch(
+  () => gameStore.isGameStarted,
+  (started) => {
+    if (started && !app) {
+      initPixi()
+    }
+  }
+)
+
 onMounted(() => {
-  initPixi()
+  if (gameStore.isGameStarted) {
+    initPixi()
+  }
 })
 
 onUnmounted(() => {
